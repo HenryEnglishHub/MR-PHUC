@@ -1,4 +1,4 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#000055"><title>Henry English | Shift Leader Interview – Tetra Pak</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Nunito+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#000055"><title>Henry English | Shift Leader Interview – Tetra Pak · Audio Fixed</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Nunito+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>
 :root{
   --navy:#000055;
   --orange:#FF6600;
@@ -3294,71 +3294,6 @@ const app = {
     return true;
   },
 
-  speak(text,onend,lang="en-GB"){
-    if(String(lang).toLowerCase().startsWith("en"))lang="en-GB";
-    const content=String(text??"").replace(/\s+/g," ").trim();
-    if(!content){this.audioNotice("Không có nội dung để đọc.");return false;}
-    this.speechRequestId=(this.speechRequestId||0)+1;
-    const request=this.speechRequestId;
-    clearTimeout(this.speechRetryTimer);
-    try{window.speechSynthesis?.cancel();if(window.speechSynthesis?.paused)window.speechSynthesis.resume()}catch(e){}
-    try{this.activePiperSource?.stop()}catch(e){}
-    try{if(this.activePiperAudio){this.activePiperAudio.pause();this.activePiperAudio.currentTime=0}}catch(e){}
-    this.activePiperSource=null;this.activePiperAudio=null;
-
-    if(lang==="en-GB"){
-      this.piperGenerating=true;
-      this.piperGeneratingRequest=request;
-      // Unlock Web Audio immediately within the real button click before the model finishes loading.
-      try{
-        const Ctx=window.AudioContext||window.webkitAudioContext;
-        if(Ctx){
-          if(!this.piperAudioContext)this.piperAudioContext=new Ctx();
-          if(this.piperAudioContext.state==="suspended")this.piperAudioContext.resume().catch(()=>{});
-        }
-      }catch(e){}
-      (async()=>{
-        try{
-          const blob=await this.synthesizePiperAudio(content);
-          if(request!==this.speechRequestId)return;
-          const ctx=this.piperAudioContext;
-          if(ctx){
-            const bytes=await blob.arrayBuffer();
-            const buffer=await ctx.decodeAudioData(bytes.slice(0));
-            if(request!==this.speechRequestId)return;
-            if(ctx.state==="suspended")await ctx.resume().catch(()=>{});
-            const source=ctx.createBufferSource();
-            source.buffer=buffer;source.connect(ctx.destination);
-            this.activePiperSource=source;
-            source.onended=()=>{
-              if(request!==this.speechRequestId)return;
-              this.activePiperSource=null;
-              if(typeof onend==="function")onend();
-            };
-            source.start(0);
-            this.piperGenerating=false;
-          }else{
-            const url=URL.createObjectURL(blob);
-            const audio=new Audio(url);
-            this.activePiperAudio=audio;
-            this.piperGenerating=false;
-            audio.onended=()=>{URL.revokeObjectURL(url);this.activePiperAudio=null;if(request===this.speechRequestId&&typeof onend==="function")onend()};
-            audio.onerror=()=>{URL.revokeObjectURL(url);if(request===this.speechRequestId)this.playNativeSpeech(content,lang,request,onend)};
-            await audio.play();
-          }
-        }catch(error){
-          if(request!==this.speechRequestId)return;
-          this.piperGenerating=false;
-          // Fallback remains strictly en-GB; never silently substitute an American voice.
-          this.playNativeSpeech(content,lang,request,onend);
-        }
-      })();
-      return true;
-    }
-    this.piperGenerating=false;
-    this.piperGeneratingRequest=null;
-    return this.playNativeSpeech(content,lang,request,onend);
-  },
   speakQuestion(){
     const c=this.questionContext;
     const text=c.mode==="part2"
@@ -4716,49 +4651,101 @@ app.selectedLearningData=function(){return window.currentGameItems||[]};
 app.wordClassLabel=function(item){return String(item?.pos||'')};
 app.usageExample=function(item){return String(item?.example||'')};
 app.returnToKnowledge=function(){this.clearAutoGame();this.stopAll();showLessonScreen();};
-// Reliable browser speech fallback: both game audio and vocabulary buttons use this same voice path.
+// Centralised, resilient speech output for every lesson/game audio button.
+// The small speaker buttons use browser TTS directly; the sound-effects toggle
+// controls only UI beeps and never disables vocabulary pronunciation.
 app.speak=function(text,onend,lang='en-GB'){
   const content=String(text??'').replace(/\s+/g,' ').trim();
-  if(!content){if(onend)onend();return false;}
+  if(!content){this.showSpeechNotice?.('Không có nội dung để đọc.');if(typeof onend==='function')onend();return false;}
   const synth=window.speechSynthesis;
-  if(!synth||typeof SpeechSynthesisUtterance==='undefined'){
-    if(onend)onend();
-    this.showSpeechNotice?.('Trình duyệt không hỗ trợ đọc văn bản. Hãy dùng Chrome hoặc Edge.');
+  if(!synth||typeof window.SpeechSynthesisUtterance!=='function'){
+    this.showSpeechNotice?.('Trình duyệt không hỗ trợ đọc văn bản. Hãy mở trang bằng Chrome hoặc Edge.');
+    if(typeof onend==='function')onend();
     return false;
   }
-  const targetLang=String(lang).toLowerCase().startsWith('vi')?'vi-VN':'en-GB';
-  const speakNow=()=>{
-    try{
-      synth.cancel();
-      const u=new SpeechSynthesisUtterance(content);
-      u.lang=targetLang;u.rate=targetLang==='vi-VN'?.96:.92;u.pitch=1;u.volume=1;
-      const voices=synth.getVoices()||[];
-      const chosen=voices.find(v=>targetLang==='en-GB'?/^en-GB$/i.test(v.lang):/^vi(-|$)/i.test(v.lang))
-        ||voices.find(v=>targetLang==='en-GB'?/^en(-|$)/i.test(v.lang):/^vi(-|$)/i.test(v.lang));
-      if(chosen)u.voice=chosen;
-      let finished=false;
-      const finish=()=>{if(finished)return;finished=true;if(onend)onend();};
-      u.onend=finish;
-      let retried=false;
-      u.onerror=(event)=>{
-        if(!retried&&event?.error!=='interrupted'&&event?.error!=='canceled'){
-          retried=true;
-          try{ synth.cancel(); const fallback=new SpeechSynthesisUtterance(content); fallback.lang=targetLang; fallback.rate=targetLang==='vi-VN'?.96:.92; fallback.volume=1; fallback.onend=finish; fallback.onerror=()=>{this.showSpeechNotice?.('Không phát được âm thanh. Hãy kiểm tra âm lượng và cài đặt giọng đọc của Chrome/Edge.');finish();}; synth.resume(); synth.speak(fallback); }
-          catch(e){finish();}
-        }else finish();
-      };
-      // Resume paused speech engines (common after tab switching on Chromium).
-      synth.resume();
-      synth.speak(u);
-      // Some Chromium builds expose voices only after the first request.
-      setTimeout(()=>{if(synth.pending&&!synth.speaking)synth.resume();},250);
-      return true;
-    }catch(e){if(onend)onend();return false;}
+
+  const targetLang=String(lang||'en-GB').toLowerCase().startsWith('vi')?'vi-VN':'en-GB';
+  const request=(this._courseSpeechRequest||0)+1;
+  this._courseSpeechRequest=request;
+  let completed=false;
+  let started=false;
+  let watchdog=null;
+  let retryCount=0;
+  const finish=()=>{
+    if(completed||request!==this._courseSpeechRequest)return;
+    completed=true;
+    if(watchdog)clearTimeout(watchdog);
+    if(typeof onend==='function')onend();
   };
-  // Do not delay speech until voiceschanged: the first click is the browser's
-  // user gesture. If voices are not ready, speak immediately with the default voice.
-  synth.getVoices();
-  return speakNow();
+  const buildUtterance=()=>{
+    const u=new SpeechSynthesisUtterance(content);
+    u.lang=targetLang;
+    u.rate=targetLang==='vi-VN'?0.96:0.92;
+    u.pitch=1;
+    u.volume=1;
+    let voices=[];
+    try{voices=synth.getVoices()||[]}catch(e){}
+    const norm=v=>String(v?.lang||'').replace(/_/g,'-').toLowerCase();
+    let voice=null;
+    if(targetLang==='en-GB'){
+      voice=voices.find(v=>norm(v)==='en-gb')
+        ||voices.find(v=>norm(v).startsWith('en-gb-'))
+        ||voices.find(v=>norm(v).startsWith('en-'));
+    }else{
+      voice=voices.find(v=>norm(v)==='vi-vn')
+        ||voices.find(v=>norm(v).startsWith('vi-'));
+    }
+    if(voice)u.voice=voice;
+    u.onstart=()=>{if(request===this._courseSpeechRequest){started=true;if(watchdog)clearTimeout(watchdog);}};
+    u.onend=finish;
+    u.onerror=(event)=>{
+      if(request!==this._courseSpeechRequest||completed)return;
+      if(event?.error==='interrupted'||event?.error==='canceled')return;
+      if(retryCount===0){retryCount++;setTimeout(()=>startUtterance(true),120);}
+      else{
+        this.showSpeechNotice?.('Không phát được âm thanh. Hãy kiểm tra âm lượng thiết bị và thử lại.');
+        finish();
+      }
+    };
+    return u;
+  };
+  const startUtterance=(retry=false)=>{
+    if(request!==this._courseSpeechRequest||completed)return;
+    started=false;
+    try{
+      const u=buildUtterance();
+      if(retry){try{synth.cancel()}catch(e){}}
+      if(synth.paused){try{synth.resume()}catch(e){}}
+      synth.speak(u);
+      if(watchdog)clearTimeout(watchdog);
+      watchdog=setTimeout(()=>{
+        if(request!==this._courseSpeechRequest||completed||started)return;
+        if(retryCount===0){retryCount++;startUtterance(true);}
+        else{
+          this.showSpeechNotice?.('Trình duyệt chưa phát được giọng đọc. Hãy bấm loa lần nữa hoặc thử Chrome/Edge.');
+          finish();
+        }
+      },1600);
+    }catch(error){
+      if(retryCount===0){retryCount++;setTimeout(()=>startUtterance(true),120);}
+      else{
+        this.showSpeechNotice?.('Không thể khởi động giọng đọc trên thiết bị này.');
+        finish();
+      }
+    }
+  };
+
+  // Cancel only when another utterance is actually queued/playing. Starting a
+  // fresh utterance without an unnecessary cancel avoids a common silent-first-
+  // click issue in Chromium-based browsers.
+  const wasBusy=!!(synth.speaking||synth.pending);
+  if(wasBusy){
+    try{synth.cancel()}catch(e){}
+    setTimeout(()=>startUtterance(false),90);
+  }else{
+    startUtterance(false);
+  }
+  return true;
 };
 app.showSpeechNotice=function(message){
   let n=document.getElementById('speechNotice');
@@ -4793,8 +4780,16 @@ function openTopic(id){activeTopic=topics.find(t=>t.id===id);if(!activeTopic)ret
 function openLesson(n){activeLesson=lessons.find(x=>x.num===n);activeTab='vocab';showLessonScreen();}
 function showLessonScreen(){if(!activeLesson){showTopics();return;}app.clearAutoGame();app.stopAll();const l=activeLesson;app.root.innerHTML=`<div class="course-shell">${header()}<button class="back-btn" onclick="openTopic('${activeTopic?.id||'profile'}')">← Danh sách lesson</button><div class="lesson-top"><div><div class="lesson-meta">LESSON ${String(l.num).padStart(2,'0')}</div><h1 class="screen-title">${escHTML(l.title)}</h1><p class="screen-subtitle">Tập trung học từ vựng, IPA và nội dung phỏng vấn.</p></div></div><div class="lesson-tabs"><button class="lesson-tab ${activeTab==='vocab'?'active':''}" onclick="switchLessonTab('vocab')">Vocabulary (${l.vocab.length})</button><button class="lesson-tab ${activeTab==='collocations'?'active':''}" onclick="switchLessonTab('collocations')">Collocations (${l.collocations.length})</button><button class="lesson-tab ${activeTab==='expressions'?'active':''}" onclick="switchLessonTab('expressions')">Expressions (${l.expressions.length})</button><button class="lesson-tab ${activeTab==='questions'?'active':''}" onclick="switchLessonTab('questions')">Interview Questions (${l.questions.length})</button></div><section id="lessonContent">${renderLessonContent()}</section><section class="game-launch-panel"><h2 class="game-launch-title">CHỌN GAME ĐỂ LUYỆN TẬP</h2><div class="game-launch-grid">${gameLabels.map(g=>`<button class="game-launch-btn" onclick="launchIELTSGame('${g[0]}')"><span>${g[1]}</span><span>${g[2]}<small>${g[3]}</small></span></button>`).join('')}</div></section></div>`;}
 function switchLessonTab(tab){activeTab=tab;const l=activeLesson;document.querySelectorAll('.lesson-tab').forEach((b,i)=>b.classList.toggle('active',['vocab','collocations','expressions','questions'][i]===tab));document.getElementById('lessonContent').innerHTML=renderLessonContent();}
-function renderLessonContent(){const l=activeLesson;if(activeTab==='questions')return `<div class="interview-list">${l.questions.map((q,i)=>`<div class="interview-item"><b style="color:#ff6600;margin-right:8px">${i+1}.</b>${escHTML(q)}</div>`).join('')}</div>`;const data=l[activeTab]||[];const isVocab=activeTab==='vocab';return `<table class="content-table"><thead><tr><th style="width:42px">#</th><th>${isVocab?'Vocabulary':activeTab==='collocations'?'Useful Collocations':'Useful Expressions'}</th><th>IPA · UK</th>${isVocab?'<th>POS</th>':''}<th>Vietnamese</th><th style="width:52px">Audio</th></tr></thead><tbody>${data.map((x,i)=>`<tr><td style="color:#9aa1b1;font-size:11px">${i+1}</td><td><span class="word-term">${escHTML(x[1])}</span></td><td><span class="word-ipa">${escHTML(x[2]||'—')}</span></td>${isVocab?`<td><span class="word-pos">${escHTML(x[3]||'')}</span></td>`:''}<td><span class="word-meaning">${escHTML(isVocab?x[4]:x[3])}</span></td><td><button class="audio-btn" title="Nghe phát âm" onclick="speakCourseWord(${JSON.stringify(x[1])})">🔊</button></td></tr>`).join('')}</tbody></table>`;}
-function speakCourseWord(word){app.speak(word,null,'en-GB');}
+function renderLessonContent(){const l=activeLesson;if(activeTab==='questions')return `<div class="interview-list">${l.questions.map((q,i)=>`<div class="interview-item"><b style="color:#ff6600;margin-right:8px">${i+1}.</b>${escHTML(q)}</div>`).join('')}</div>`;const data=l[activeTab]||[];const isVocab=activeTab==='vocab';return `<table class="content-table"><thead><tr><th style="width:42px">#</th><th>${isVocab?'Vocabulary':activeTab==='collocations'?'Useful Collocations':'Useful Expressions'}</th><th>IPA · UK</th>${isVocab?'<th>POS</th>':''}<th>Vietnamese</th><th style="width:52px">Audio</th></tr></thead><tbody>${data.map((x,i)=>`<tr><td style="color:#9aa1b1;font-size:11px">${i+1}</td><td><span class="word-term">${escHTML(x[1])}</span></td><td><span class="word-ipa">${escHTML(x[2]||'—')}</span></td>${isVocab?`<td><span class="word-pos">${escHTML(x[3]||'')}</span></td>`:''}<td><span class="word-meaning">${escHTML(isVocab?x[4]:x[3])}</span></td><td><button class="audio-btn" type="button" title="Nghe phát âm" aria-label="Nghe phát âm ${escHTML(x[1])}" onclick="speakCourseWord(decodeURIComponent('${encodeURIComponent(x[1]).replace(/'/g,'%27')}'))">🔊</button></td></tr>`).join('')}</tbody></table>`;}
+function speakCourseWord(word){
+  const text=String(word||'').trim();
+  if(!text){app.showSpeechNotice?.('Không có từ vựng để đọc.');return false;}
+  if(!('speechSynthesis' in window) || typeof window.SpeechSynthesisUtterance!=='function'){
+    app.showSpeechNotice?.('Trình duyệt này không hỗ trợ đọc văn bản. Hãy mở website bằng Chrome hoặc Edge.');
+    return false;
+  }
+  return app.speak(text,null,'en-GB');
+}
 function launchIELTSGame(type){const l=activeLesson;if(!l)return;const mapV=x=>({term:x[1],ipa:x[2]||'',pos:x[3]||'',meaning:x[4]||'',example:''});const mapPhrase=x=>({term:x[1],ipa:x[2]||'',pos:'',meaning:x[3]||'',example:''});const selected=[...l.vocab.map(mapV),...l.collocations.map(mapPhrase),...l.expressions.map(mapPhrase)].filter(x=>x.term&&x.meaning);window.currentGameItems=selected;app.selectedLearningData=function(){return window.currentGameItems||[]};app.startExercise(1,type);}
 showTopics();
 </script></body></html>
